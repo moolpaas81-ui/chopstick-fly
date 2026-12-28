@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>젓가락으로 파리 잡기</title>
+<meta name="description" content="내 손이 젓가락이 된다. 폰 카메라에 비친 엄지와 검지로 파리를 집어 잡는 60초 게임.">
+<meta property="og:title" content="젓가락으로 파리 잡기">
+<meta property="og:description" content="내 손이 젓가락이 된다. 60초 동안 몇 마리나 잡을까?">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://moolpaas81-ui.github.io/chopstick-fly/">
+<meta property="og:site_name" content="젓가락으로 파리 잡기">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:image" content="https://moolpaas81-ui.github.io/chopstick-fly/img/og.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="날아가는 파리를 젓가락으로 낚아챈 식당 아주머니와 게임 제목">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f6e8c8">
+<link rel="icon" href="img/icon.png"><link rel="apple-touch-icon" href="img/icon-180.png"><link rel="manifest" href="manifest.json">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gasoek+One&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<main id="home">
+  <img id="hero" src="img/cover.webp" alt="밥상 앞에서 날아가는 파리를 젓가락으로 낚아챈 식당 아주머니" width="1024" height="1024">
+  <h1><span>젓가락으로</span> 파리 잡기</h1>
+  <p id="status" role="status"></p>
+  <div id="deck"><button id="go"><span>내 손이 젓가락이 된다</span><b>잡으러 가기</b></button><button id="mysticks"><img id="mine" src="img/stick0.webp" alt="" width="1000" height="186">내 젓가락</button></div>
+</main>
+<main id="rack" hidden>
+  <header><h2>내 젓가락</h2><button id="cover">홈으로</button></header>
+  <p>60초 동안 많이 잡을수록 좋은 젓가락을 얻습니다. 떨어지는 꽃잎이나 은행잎을 집으면 시간이 늘어납니다.</p>
+  <p id="best"></p>
+  <div id="sticks" role="radiogroup" aria-label="쓸 젓가락"></div>
+  <p id="drill"><button id="test10">집기 연습 열 번</button></p>
+  <p class="fine">카메라 영상은 폰 안에서만 쓰고, 저장하거나 밖으로 보내지 않습니다. 얻은 젓가락과 최고 기록은 이 폰의 브라우저에만 남습니다. <a href="credits.html">출처와 이용 조건</a></p>
+</main>
+<section id="play" hidden>
+  <video id="cam" playsinline muted></video><canvas id="stage" aria-label="카메라 화면 위의 젓가락과 파리"></canvas>
+  <div id="top"><p id="score"><b id="n">0</b><span id="unit">마리</span></p><p id="clock" aria-label="남은 시간">60</p><p id="bonus" role="status"></p></div>
+  <p id="say" role="status"></p>
+  <div id="bottom"><button id="stop">그만하기</button><button id="mute" aria-pressed="false">소리 끄기</button></div>
+  <div id="result" hidden><div id="prize" hidden><img id="prizeart" alt="" width="1000" height="186"><p id="prizetext"></p></div><h2 id="verdict"></h2><p id="detail"></p><ol id="ranks" aria-label="등급"></ol><p id="tally"></p><div class="go"><button id="again" class="main">한 번 더</button><button id="back">홈으로</button></div></div>
+</section>
+<div id="load" hidden><b id="what">준비하는 중</b><i><span id="bar"></span></i><p>처음 한 번 약 10MB를 받습니다.<br>카메라 영상은 폰 밖으로 나가지 않습니다.</p></div>
+<div id="way" role="dialog" aria-modal="true" aria-labelledby="waytitle" hidden><h2 id="waytitle" tabindex="-1"></h2><p id="waytext"></p><div class="go"><button id="outside" class="main">기본 브라우저로 열기</button><button id="copy">주소 복사</button><button id="anyway">그래도 해 보기</button><button id="wayback">돌아가기</button></div></div>
+<noscript>이 게임은 자바스크립트를 켜야 할 수 있습니다.</noscript>
+<script type="module" src="app.js"></script>
+</body></html>
