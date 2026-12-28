@@ -14,7 +14,7 @@ async function grab(url) {
 }
 // ── 두 가지 방식 ── GPU가 빠르지만, 어떤 폰은 오류도 없이 손을 못 찾거나 엉뚱한 곳을 짚는다.
 // 그래서 시작할 때 그린 손으로 시험하고, 하는 동안에도 GPU가 놓친 장면을 CPU로 다시 봐서, 더 잘 되는 쪽으로 스스로 바꾼다.
-const recs = {}, info = { way: '', test: {}, hits: { GPU: 0, CPU: 0 }, why: '', error: '', chip: '' };
+const recs = {}, info = { way: '', test: {}, speed: {}, hits: { GPU: 0, CPU: 0 }, why: '', error: '', chip: '' };
 let files, model, clock = 1, missed = 0, better = 0, checks = 0, forced = false;
 async function make(way) {
   return recs[way] ||= await Vision.HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer: model.slice(), delegate: way }, canvas: new OffscreenCanvas(1, 1), runningMode: 'VIDEO', numHands: 1 });
@@ -22,18 +22,23 @@ async function make(way) {
 const look = (way, frame) => { const o = recs[way].detectForVideo(frame, clock += 34), p = o.landmarks[0], world = o.worldLandmarks[0]; return p && world && p.every(q => Number.isFinite(q.x + q.y + q.z)) ? { p, world } : null; };
 /** 그린 손을 세 자리에 놓고 관절을 제자리에서 찾는지 본다. 맞힌 자리 수를 돌려준다. */
 function trial(way) {
-  const W = 288, H = 384, g = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true }); let ok = 0;
-  for (const [x, y, s] of [[.5, .5, .5], [.5, .5, .45], [.5, .45, .4]]) { const real = drawHand(g, x * W, y * H, s * W), px = g.getImageData(0, 0, W, H); let q; for (let i = 0; i < 4; i++) q = look(way, px); if (q && q.p.reduce((e, a, i) => e + Math.hypot(a.x * W - real[i][0], a.y * H - real[i][1]), 0) / 21 < .08 * s * W) ok++; }
-  return info.test[way] = ok;
+  const W = 288, H = 384, g = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true }); let ok = 0; const took = [];
+  for (const [x, y, s] of [[.5, .5, .5], [.5, .5, .45], [.5, .45, .4]]) { const real = drawHand(g, x * W, y * H, s * W), px = g.getImageData(0, 0, W, H); let q; for (let i = 0; i < 4; i++) { const t0 = performance.now(); q = look(way, px); took.push(performance.now() - t0); } if (q && q.p.reduce((e, a, i) => e + Math.hypot(a.x * W - real[i][0], a.y * H - real[i][1]), 0) / 21 < .08 * s * W) ok++; }
+  info.speed[way] = Math.round(took.slice(4).sort((a, b) => a - b)[4]); return info.test[way] = ok;
 }
 const note = e => info.error = String(e?.message || e).slice(0, 160);
 function use(way, why) { info.way = way; info.why = why; missed = better = 0; }
 function drop(way) { const r = recs[way]; delete recs[way]; try { r?.close(); } catch {} }
+/** GPU가 되기는 하지만 느린 폰에서는 CPU와 빠르기를 견주어 빠른 쪽을 쓴다. */
+async function race() {
+  use('GPU', '시작 시험 통과'); if (info.speed.GPU < 50) return;
+  try { await make('CPU'); if (trial('CPU') >= 2 && info.speed.CPU < info.speed.GPU) { drop('GPU'); use('CPU', 'CPU 방식이 더 빠름'); } else drop('CPU'); } catch (e) { note(e); }
+}
 async function init() {
   try { const gl = new OffscreenCanvas(1, 1).getContext('webgl2'), x = gl.getExtension('WEBGL_debug_renderer_info'); info.chip = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
   const base = new URL('lib/', self.location.href).href, [wasm, task] = await Promise.all([grab(base + 'vision_wasm_internal.wasm.gz'), grab(base + 'hand_landmarker.task.gz')]); model = new Uint8Array(task);
   files = { wasmLoaderPath: base + 'vision_wasm_internal.js', wasmBinaryPath: URL.createObjectURL(new Blob([wasm], { type: 'application/wasm' })) };
-  if (new URL(self.location.href).searchParams.get('way') !== 'CPU') { try { await make('GPU'); if (trial('GPU') >= 2) return use('GPU', '시작 시험 통과'); } catch (e) { note(e); } drop('GPU'); }
+  if (new URL(self.location.href).searchParams.get('way') !== 'CPU') { try { await make('GPU'); if (trial('GPU') >= 2) { await race(); return; } } catch (e) { note(e); } drop('GPU'); }
   await make('CPU'); trial('CPU'); use('CPU', 'GPU' in info.test || info.error ? 'GPU 방식이 시작 시험에서 손을 못 찾음' : '지난번에 CPU 방식이 나았음');
 }
 /** GPU가 손을 못 찾은 장면을 가끔 CPU로도 본다. CPU만 거듭 찾으면 갈아탄다. GPU가 충분히 잘 찾아 왔으면 하지 않는다. */

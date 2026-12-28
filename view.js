@@ -1,6 +1,6 @@
 // 카메라 장면 + 젓가락 + 파리를 한 번에 합성한다. 손가락이 앞에 있어야 할 곳은 카메라 화소를 다시 덮어 그린다.
 import { R_FINGER, project } from './hand.js';
-import { FlyModel, FLY_PX } from './flymodel.js';
+import { FlyModel, FLY_PX, RES } from './flymodel.js';
 
 const VERT = `#version 300 es
 in vec2 q; out vec2 uv; uniform sampler2D cam; uniform vec2 size; uniform vec3 pick[18]; flat out vec3 tone[18];
@@ -156,18 +156,19 @@ export function program(gl, vs, fs, names = ['q']) {
 }
 const SLOTS = 8;
 export class View {
-  constructor(canvas) {
+  constructor(canvas, lite) { // lite: 느린 폰에서 파리 그림을 작게
+    this.most = 1080; // 그리는 화면의 긴 변(화소). 느린 폰에서는 줄인다
     const gl = this.gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'default' }); if (!gl) throw new Error('이 브라우저는 WebGL2를 지원하지 않습니다');
     this.kind = 1; this.canvas = canvas; this.prog = program(gl, VERT, FRAG); this.quad = gl.createVertexArray(); gl.bindVertexArray(this.quad);
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    this.fly = new FlyModel(gl); this.slots = Array.from({ length: SLOTS }, () => ({ tex: gl.createTexture(), t: -1, w: 0, h: 0, M: null })); this.next = 0;
+    this.fly = new FlyModel(gl, lite ? 208 : RES); this.slots = Array.from({ length: SLOTS }, () => ({ tex: gl.createTexture(), t: -1, w: 0, h: 0, M: null })); this.next = 0;
     for (const s of this.slots) { gl.bindTexture(gl.TEXTURE_2D, s.tex); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); }
   }
   /** 카메라 장면을 보관한다. 손 인식 결과가 나온 뒤 같은 장면과 함께 그려야 손과 젓가락이 어긋나지 않는다. */
   store(src, t, w, h, M) { const gl = this.gl, s = this.slots[this.next]; this.next = (this.next + 1) % SLOTS; gl.bindTexture(gl.TEXTURE_2D, s.tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); Object.assign(s, { t, w, h, M: [...M], mip: false }); return s; }
   pick(t) { let best = null, old = null; for (const s of this.slots) if (s.t >= 0) { if (s.t <= t && (!best || s.t > best.t)) best = s; if (!old || s.t < old.t) old = s; } return best || old; }
   clear() { for (const s of this.slots) s.t = -1; }
-  resize() { const c = this.canvas, k = Math.min(2, devicePixelRatio || 1), w = Math.round(c.clientWidth * k), h = Math.round(c.clientHeight * k), m = Math.min(1, 1080 / Math.max(w, h)); if (c.width !== Math.round(w * m) || c.height !== Math.round(h * m)) { c.width = Math.round(w * m); c.height = Math.round(h * m); } }
+  resize() { const c = this.canvas, k = Math.min(2, devicePixelRatio || 1), w = Math.round(c.clientWidth * k), h = Math.round(c.clientHeight * k), m = Math.min(1, this.most / Math.max(w, h)); if (c.width !== Math.round(w * m) || c.height !== Math.round(h * m)) { c.width = Math.round(w * m); c.height = Math.round(h * m); } }
   /** 화면을 꽉 채우도록 잘라 보이는 영상 영역 */
   crop(s) { const a = this.canvas.clientWidth / this.canvas.clientHeight || 1, v = s.w / s.h, w = a > v ? s.w : s.h * a, h = a > v ? s.w / a : s.h; return [(s.w - w) / 2, (s.h - h) / 2, w, h]; }
   draw(s, pose, fly, light, now, leaf) {

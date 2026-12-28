@@ -23,7 +23,7 @@ export function lift(lm, world, w, h) {
 export class HandTrack {
   constructor() { this.list = []; }
   push(t, P) { const l = this.list; if (l.length && t - l.at(-1).t > 350) l.length = 0; l.push({ t, P }); if (l.length > 24) l.shift(); }
-  put(t, P) { const l = this.list; if (l.length && t - l.at(-1).t > 350) l.length = 0; while (l.length && l.at(-1).t > t - 1) l.pop(); l.push({ t, P }); if (l.length > 24) l.shift(); }
+  put(t, P) { const l = this.list; if (l.length && t - l.at(-1).t > (this.gap || 350)) l.length = 0; while (l.length && l.at(-1).t > t - 1) l.pop(); l.push({ t, P }); if (l.length > 24) l.shift(); }
   /** 시각 t의 자세. 장면마다 하나씩 들어 있으므로 가장 가까운 것을 쓰고, 뒤의 기록이 있으면 앞뒤를 함께 써서 다듬는다. */
   now(t) {
     const l = this.list; let i = l.length - 1; while (i > 0 && l[i].t > t + 2) i--; const q = l[i]; if (!q || Math.abs(t - q.t) > 160) return null; const a = l[i - 1], b = l[i + 1]; if (!a || !b || b.t - a.t > 140) return q.P;

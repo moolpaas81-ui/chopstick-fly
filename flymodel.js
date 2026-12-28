@@ -115,14 +115,15 @@ const rot = (a, b, c) => { const [ca, sa, cb, sb, cc, sc] = [Math.cos(a), Math.s
   const y = [[ca, 0, sa], [0, 1, 0], [-sa, 0, ca]], x = [[1, 0, 0], [0, cb, -sb], [0, sb, cb]], z = [[cc, -sc, 0], [sc, cc, 0], [0, 0, 1]], mul = (A, B) => A.map(r => B[0].map((_, j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j])); return mul(z, mul(x, y)); };
 const HIP = [[.44, -.20, .15], [.20, -.24, .19], [-.03, -.20, .19]], FOOT = [[.99, GROUND, .56], [.06, GROUND, 1.03], [-.92, GROUND, .80]], AIR = [[.72, -.44, .19], [.02, -.56, .46], [-.80, -.52, .25]];
 export class FlyModel {
-  constructor(gl) {
+  constructor(gl, res = RES) {
+    this.res = res;
     this.gl = gl; this.body = program(gl, V, F, ['q', 'a1', 'a2', 'a3']); this.wing = program(gl, WV, WF, ['q']); this.tex = wingTexture(gl); const [Q, I] = build(); this.count = I.length;
     const vao = (data, idx, sizes) => { const a = gl.createVertexArray(); gl.bindVertexArray(a); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); const step = sizes.reduce((x, y) => x + y) * 4; let at = 0; sizes.forEach((n, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, step, at); at += n * 4; }); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW); gl.bindVertexArray(null); return a; };
     this.vao = vao(Q, I, [3, 4, 4, 2]); const grid = (n, m, f) => { const P = [], K = []; for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) { P.push(...f(i / n, j / m)); if (i < n && j < m) { const k = i * (m + 1) + j; K.push(k, k + 1, k + m + 1, k + 1, k + m + 2, k + m + 1); } } return [vao(new Float32Array(P), new Uint16Array(K), [3]), K.length]; };
     this.sheet = grid(12, 6, (a, b) => [a, b, 0]); this.fan = grid(8, 28, (a, b) => [a, 0, b]); this.SA = new Float32Array(SEGS * 4); this.SB = new Float32Array(SEGS * 4);
-    this.texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.texture); gl.texStorage2D(gl.TEXTURE_2D, 6, gl.RGBA8, RES, RES); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    this.texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.texture); gl.texStorage2D(gl.TEXTURE_2D, 6, gl.RGBA8, res, res); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
     this.out = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.out); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.texture, 0);
-    this.ms = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms); const n = Math.min(4, gl.getParameter(gl.MAX_SAMPLES)); for (const [f, a] of [[gl.RGBA8, gl.COLOR_ATTACHMENT0], [gl.DEPTH_COMPONENT16, gl.DEPTH_ATTACHMENT]]) { const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, f, RES, RES); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, a, gl.RENDERBUFFER, r); }
+    this.ms = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms); const n = Math.min(4, gl.getParameter(gl.MAX_SAMPLES)); for (const [f, a] of [[gl.RGBA8, gl.COLOR_ATTACHMENT0], [gl.DEPTH_COMPONENT16, gl.DEPTH_ATTACHMENT]]) { const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, f, res, res); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, a, gl.RENDERBUFFER, r); }
   }
   seg(i, a, b, r0, r1) { this.SA.set([...a, r0], i * 4); this.SB.set([...b, r1], i * 4); }
   /** 다리 여섯 개의 자세. 걸을 때는 세 다리씩 번갈아 딛고, 딛은 발은 바닥에 붙어 있다. */
@@ -140,7 +141,7 @@ export class FlyModel {
   }
   /** s: kind, yaw(머리 방향), pitch(내려다보는 각), roll, wing(0 접음~1 날갯짓), legs(0 딛음~1 늘어뜨림), rub와 groom(다리 비비기), walk와 gait(걸음), kick(버둥거림), nod(고개), dab(주둥이) */
   draw(s, room, bright, sun, now) {
-    const gl = this.gl, R = rot(s.yaw, s.pitch, s.roll), t = now / 1000, L = norm([sun[0], -sun[1] + .25, .85]); gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms); gl.viewport(0, 0, RES, RES); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.depthMask(true); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const gl = this.gl, R = rot(s.yaw, s.pitch, s.roll), t = now / 1000, L = norm([sun[0], -sun[1] + .25, .85]); gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms); gl.viewport(0, 0, this.res, this.res); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.depthMask(true); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const set = ({ p, u }) => { gl.useProgram(p); gl.uniformMatrix3fv(u('view'), true, R.flat()); gl.uniform3fv(u('room'), room); gl.uniform1f(u('bright'), bright); gl.uniform3fv(u('L'), L); gl.uniform1i(u('kind'), s.kind || 0); return u; };
     this.pose(s, t); let u = set(this.body); const nod = s.nod || [0, 0], k = s.kick * .12 * Math.sin(t * 23); gl.uniformMatrix3fv(u('headR'), true, rot(nod[0], nod[1], 0).flat()); gl.uniformMatrix3fv(u('tailR'), true, rot(k, 0, k * .6 + .02 * Math.sin(t * 2.3)).flat()); gl.uniform4fv(u('SA[0]'), this.SA); gl.uniform4fv(u('SB[0]'), this.SB); gl.uniform1f(u('hairy'), [.72, 1, 1.1][s.kind || 0]);
     gl.bindVertexArray(this.vao); gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
@@ -148,6 +149,6 @@ export class FlyModel {
     for (const q of R[2][2] > 0 ? [-1, 1] : [1, -1]) { gl.uniform1f(u('side'), q); gl.uniform3f(u('at'), .20, .235, q * .245); gl.uniform1f(u('seed'), q * 2);
       if (beat) { gl.uniform1f(u('fan'), 1); gl.uniform2f(u('arc'), 1.0 - .35 * s.wing, 1.95 + .72 * s.wing); gl.bindVertexArray(this.fan[0]); gl.drawElements(gl.TRIANGLES, this.fan[1], gl.UNSIGNED_SHORT, 0); }
       else { const a = [.33, .30, .42][s.kind || 0] + open * 2.4 + (s.flick || 0) * .22, x = norm([-Math.cos(a), .035 + open * .3, Math.sin(a) * q]), z0 = norm([-Math.sin(a), .10, -Math.cos(a) * q]); gl.uniform1f(u('fan'), 0); gl.uniform3fv(u('ax'), x); gl.uniform3fv(u('az'), z0); gl.bindVertexArray(this.sheet[0]); gl.drawElements(gl.TRIANGLES, this.sheet[1], gl.UNSIGNED_SHORT, 0); } }
-    gl.bindVertexArray(null); gl.depthMask(true); gl.disable(gl.BLEND); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.out); gl.blitFramebuffer(0, 0, RES, RES, 0, 0, RES, RES, gl.COLOR_BUFFER_BIT, gl.NEAREST); gl.bindTexture(gl.TEXTURE_2D, this.texture); gl.generateMipmap(gl.TEXTURE_2D); // 멀어져 작게 그릴 때 자글거리지 않게
+    gl.bindVertexArray(null); gl.depthMask(true); gl.disable(gl.BLEND); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.out); gl.blitFramebuffer(0, 0, this.res, this.res, 0, 0, this.res, this.res, gl.COLOR_BUFFER_BIT, gl.NEAREST); gl.bindTexture(gl.TEXTURE_2D, this.texture); gl.generateMipmap(gl.TEXTURE_2D); // 멀어져 작게 그릴 때 자글거리지 않게
   }
 }

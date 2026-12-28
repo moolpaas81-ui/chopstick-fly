@@ -13,6 +13,19 @@ const snd = new Sound(), track = new HandTrack(), grip = new Grip(), follow = ne
 let view, stream, worker, loading, running = false, mode = 'play', lock;
 const say = (t, kind = '') => { if ($('say').textContent !== t) $('say').textContent = t; if ($('say').className !== kind) $('say').className = kind; };
 
+// ── 느린 폰 ── 손 인식이나 그리기가 느리면 카메라와 화면을 작게 하고, 파리도 조금 느긋해진다. 빠른 폰에서는 아무것도 바꾸지 않는다.
+const pace = { lite: false, draw: 33, slow: 0, hands: 0, last: '' };
+function lighten() { if (pace.lite) return; pace.lite = true; follow.past.length = 0; if (view) view.most = 720; }
+/** 하는 동안의 빠르기를 보고, 느린 채로 이어지면 한 단계씩 가볍게 한다. */
+function feel(gap) {
+  pace.draw += (Math.min(200, gap) - pace.draw) * .04; follow.lag = lagMs; track.gap = Math.max(350, lagMs * 2.4); const more = Math.max(0, Math.min(200, lagMs - 90)); reach.extra = reachLeaf.extra = pace.lite ? more : 0; fly.ease = pace.lite ? 1.2 : 1;
+  pace.slow = (lagMs > 130 && pace.hands > 12) || pace.draw > 50 ? pace.slow + gap : Math.max(0, pace.slow - gap * 2); if (pace.slow < 2500) return; pace.slow = 0; if (!pace.lite) lighten(); else if (pace.draw > 50 && view.most > 480) view.most = Math.round(view.most * .8);
+}
+/** 느린 폰에서는 카메라도 작은 화면으로 받는다. */
+async function shrink() {
+  if (Math.max(video.videoWidth, video.videoHeight) > 640) await openCamera(640, 480);
+}
+
 // ── 인식기와 카메라 ──
 /** 이 폰에서 GPU 방식이 안 됐으면 두 주 동안 기억해, 다음에는 바로 CPU 방식으로 시작한다. */
 const WAY = 'chopstick-fly-way', slowWay = () => { try { return Date.now() - (+localStorage.getItem(WAY) || 0) < 12096e5; } catch { return false; } };
@@ -22,18 +35,18 @@ const loadHands = () => loading ||= new Promise((ok, no) => {
   worker.onmessage = ({ data: d }) => { if (d.info) learn(d.info); if (d.type === 'ready') ok(); else if (d.type === 'info') return; else if (d.type === 'load') progress(d.part); else if (d.type === 'error') no(new Error(d.message)); else onHand(d); };
 }).catch(e => { loading = null; worker?.terminate(); throw e; });
 const progress = part => { $('bar').style.width = 20 + part * 65 + '%'; };
-async function openCamera() {
+async function openCamera(w = 960, h = 720) {
   stream?.getTracks().forEach(t => t.stop()); if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error(), { name: 'NoCameraApi' });
-  stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 960 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } }); video.srcObject = stream; await video.play();
+  stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 30 } } }); video.srcObject = stream; await video.play();
 }
 let busy = false, sent = 0, asked = 0, seen = 0, box = null, wait = 70, gapMs = 50, lagMs = 60, lastHand = 0, queued = null, sentT = 0, stamps = new Map();
 const small = document.createElement('canvas'), pen = small.getContext('2d', { willReadFrequently: true });
 /** 카메라 장면이 들어올 때마다 한 번만 작게 읽어, 손 인식·손끝 따라가기·배경 움직임 재기에 함께 쓴다. 손 인식기에 가장 먼저 넘긴다. */
 function onFrame() {
   if (!running) return; framed = performance.now(); next(); const w = video.videoWidth, h = video.videoHeight; if (!w || document.hidden) return; const t = performance.now();
-  const W = Math.round(384 * Math.min(1, w / h) / 4) * 4, H = Math.round(384 * Math.min(1, h / w) / 4) * 4; if (small.width !== W || small.height !== H) { small.width = W; small.height = H; }
+  const big = pace.lite ? 288 : 384, W = Math.round(big * Math.min(1, w / h) / 4) * 4, H = Math.round(big * Math.min(1, h / w) / 4) * 4; if (small.width !== W || small.height !== H) { small.width = W; small.height = H; }
   pen.drawImage(video, 0, 0, W, H); const px = pen.getImageData(0, 0, W, H), g = gray(px.data, W, H), sm = half(g, W >> 1, H >> 1); drift.see(px.data, W, H); offer({ t, px });
-  const M = drift.step(sm.g, sm.W, sm.H, w, h, box, fly.spotNow(drift.M)); view.store(video, t, w, h, M); perch.see(g, W >> 1, H >> 1, w, h, M); if (t - seen > 1500) perch.avoid(null); if (t - seen < 400) follow.frame(t, g, W >> 1, H >> 1, w, h); else follow.past.length = 0;
+  const M = drift.step(sm.g, sm.W, sm.H, w, h, box, fly.spotNow(drift.M)); view.store(video, t, w, h, M); perch.see(g, W >> 1, H >> 1, w, h, M); if (t - seen > 1500) perch.avoid(null); if (t - seen < Math.max(800, lagMs * 2.4)) follow.frame(t, g, W >> 1, H >> 1, w, h); else follow.past.length = 0;
 }
 const gray = (d, W, H) => { const w = W >> 1, h = H >> 1, o = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * 2 * W + x * 2) * 4, j = i + W * 4; o[y * w + x] = (d[i] + d[i + 4] + d[j] + d[j + 4]) * .075 + (d[i + 1] + d[i + 5] + d[j + 1] + d[j + 5]) * .1475 + (d[i + 2] + d[i + 6] + d[j + 2] + d[j + 6]) * .0275; } return o; };
 let framed = 0, poll = !video.requestVideoFrameCallback;
@@ -44,32 +57,32 @@ const watch = now => { if (!poll && now - framed > 2000 && !document.hidden) { p
 function offer(q) { const t = q.t; if (t - seen > 1500 && t - asked < 110) return; if (busy && t - sent < 3000) { queued = q; return; } busy = true; asked = sent = t; sentT = Math.max(sentT + 1, Math.round(t)); stamps.set(sentT, t); worker.postMessage({ frame: q.px, t: sentT }, [q.px.data.buffer]); }
 function onHand(d) {
   busy = false; const at = stamps.get(d.t) ?? d.t; stamps.delete(d.t); if (!running) return; if (queued) { const q = queued; queued = null; offer(q); } const now = performance.now(), w = video.videoWidth, h = video.videoHeight;
-  if (now - lastHand < 400) gapMs += (now - lastHand - gapMs) * .1; lastHand = now; lagMs += (Math.min(250, now - at) - lagMs) * .1;
-  tally.asked++; tally.ms += (d.ms - tally.ms) * .15; if (d.points) tally.found++; const p = d.points; if (!p || !d.world || Math.hypot((p[0].x - p[9].x) * w, (p[0].y - p[9].y) * h) < .1 * Math.max(w, h)) { if (p) tally.small++; else tally.last = null; box = null; return; } // 멀리 있는 다른 사람의 작은 손은 보지 않는다
+  if (now - lastHand < 400) gapMs += (now - lastHand - gapMs) * .1; lastHand = now; pace.hands++; lagMs += (Math.min(600, now - at) - lagMs) * .1;
+  tally.asked++; tally.ms += (d.ms - tally.ms) * .15; if (d.points) tally.found++; else if (tally.was) tally.lost++; tally.was = !!d.points; const p = d.points; if (!p || !d.world || Math.hypot((p[0].x - p[9].x) * w, (p[0].y - p[9].y) * h) < .1 * Math.max(w, h)) { if (p) tally.small++; else tally.last = null; box = null; return; } // 멀리 있는 다른 사람의 작은 손은 보지 않는다
   const P = lift(p, d.world, w, h); if (!P) return; tally.last = p; seen = now; follow.result(at, P);
   const xs = p.map(q => q.x), ys = p.map(q => q.y); perch.avoid(p); box = [Math.min(...xs) - .06, Math.min(...ys) - .06, Math.max(...xs) + .06, 1.1];
 }
 
 // ── 손 인식 점검 ── 결과는 이 화면에만 보여 주고 어디에도 보내지 않는다.
-const tally = { asked: 0, found: 0, small: 0, ms: 0, last: null, from: 0, drawn: 0 };
+const tally = { asked: 0, found: 0, small: 0, lost: 0, gone: 0, jumps: 0, was: false, ms: 0, last: null, from: 0, drawn: 0 };
 function check(now) {
   if (tally.drawn > now - 200) return; tally.drawn = now; const c = $('probe'), g = c.getContext('2d'); if (small.width) { c.width = small.width; c.height = small.height; g.drawImage(small, 0, 0); if (tally.last && now - seen < 500) { g.fillStyle = '#ffc828'; for (const q of tally.last) { g.beginPath(); g.arc(q.x * c.width, q.y * c.height, 5, 0, 7); g.fill(); } } }
   const sec = Math.max(1, (now - tally.from) / 1000), ok = now - seen < 700, cam = stream?.getVideoTracks()[0], trial = Object.entries(way?.test || {}).map(([k, n]) => `${k} ${n}/3`).join(', ') || '안 함';
   $('found').textContent = ok ? '손을 찾았습니다' : now - framed > 1500 ? '카메라 장면이 들어오지 않습니다' : '손을 찾는 중입니다'; $('found').className = ok ? 'ok' : '';
-  const rows = { '방식': `${way?.way || '?'} (${way?.why || ''})`, '시작 시험': trial, '손 찾음': `${tally.found}/${tally.asked}번${tally.small ? `, 너무 작음 ${tally.small}번` : ''}`, '걸린 시간': `${Math.round(tally.ms)}ms, 초당 ${(tally.asked / sec).toFixed(1)}번`, '카메라': `${video.videoWidth}x${video.videoHeight} ${cam?.label || ''}`, '그래픽 칩': way?.chip || '알 수 없음', '브라우저': (navigator.userAgentData?.brands || []).filter(b => !/Not/.test(b.brand)).map(b => `${b.brand} ${b.version}`).join(', ') || navigator.userAgent.slice(-60), '오류': way?.error || '없음' };
+  const rows = { '방식': `${way?.way || '?'} (${way?.why || ''})`, '시작 시험': trial, '빠르기': Object.entries(way?.speed || {}).map(([k, n]) => `${k} ${n}ms`).join(', ') || '안 잼', '가벼운 모드': pace.lite ? '켜짐' : '꺼짐', '지난 판': pace.last || '아직 없음', '손 찾음': `${tally.found}/${tally.asked}번${tally.small ? `, 너무 작음 ${tally.small}번` : ''}`, '놓침과 튐': `손 놓침 ${tally.lost}번, 튀어서 걸러 냄 ${follow.jumps - tally.jumps}번`, '걸린 시간': `${Math.round(tally.ms)}ms, 초당 ${(tally.asked / sec).toFixed(1)}번`, '카메라': `${video.videoWidth}x${video.videoHeight} ${cam?.label || ''}`, '그래픽 칩': way?.chip || '알 수 없음', '브라우저': (navigator.userAgentData?.brands || []).filter(b => !/Not/.test(b.brand)).map(b => `${b.brand} ${b.version}`).join(', ') || navigator.userAgent.slice(-60), '오류': way?.error || '없음' };
   $('facts').replaceChildren(...Object.entries(rows).flatMap(([k, v]) => [Object.assign(document.createElement('dt'), { textContent: k }), Object.assign(document.createElement('dd'), { textContent: v })]));
   $('swap').textContent = `${way?.way === 'GPU' ? 'CPU' : 'GPU'} 방식으로 바꾸기`;
 }
-$('swap').onclick = () => { Object.assign(tally, { asked: 0, found: 0, small: 0, from: performance.now() }); try { localStorage.removeItem(WAY); } catch {} worker.postMessage({ type: 'way', way: way?.way === 'GPU' ? 'CPU' : 'GPU' }); };
+$('swap').onclick = () => { Object.assign(tally, { asked: 0, found: 0, small: 0, lost: 0, gone: 0, jumps: follow.jumps, was: false, from: performance.now() }); try { localStorage.removeItem(WAY); } catch {} worker.postMessage({ type: 'way', way: way?.way === 'GPU' ? 'CPU' : 'GPU' }); };
 
 // ── 한 장면 그리기 ──
-let shown = null, last = 0, alpha = 0, pull = [0, 0], prevShut = false, wasOpen = 0, tipsFor = null;
+let had = false, drawn = 0, shown = null, last = 0, alpha = 0, pull = [0, 0], prevShut = false, wasOpen = 0, tipsFor = null;
 const vw = s => { const crop = view.crop(s); return { crop, k: crop[2] / stage.clientWidth, w: stage.clientWidth, h: stage.clientHeight }; };
 function frame(now) {
   if (!running) return; requestAnimationFrame(frame); if (document.hidden) return; watch(now); if (mode === 'check') return check(now);
   // 방금 인식이 끝난 장면 근처를 보여 준다. 다음 결과를 기다리지 않고, 그사이 장면은 손끝을 따라가 맞춘다.
-  wait += (Math.min(110, Math.max(20, lagMs - 8)) - wait) * .05; const s = view.pick(now - (now - seen < 1500 ? wait : 0)); if (!s) return; if (s === shown && now - last < 31) return; const dt = Math.min(.06, (now - last) / 1000 || .03); last = now; shown = s;
-  view.resize(); const v = vw(s), g = grip.solve(track, s.t); alpha += ((g ? 1 : 0) - alpha) * Math.min(1, dt * 14); let flat = null, mid = null;
+  wait += (Math.min(110, Math.max(20, lagMs - 8)) - wait) * .05; const s = view.pick(now - (now - seen < 1500 ? wait : 0)); if (!s) return; if (s === shown && now - last < 31) return; const dt = Math.min(.06, (now - last) / 1000 || .03); if (last) feel(now - last); last = now; shown = s; drawn++;
+  view.resize(); const v = vw(s), g = grip.solve(track, s.t); if (!g && had) tally.gone++; had = !!g; alpha += ((g ? 1 : 0) - alpha) * Math.min(1, dt * 14); let flat = null, mid = null;
   if (g) {
     flat = flatten(g, STICK, s.w, s.h); const scr = q => fly.toScreen(v, q), a = scr(flat.px[0].tip), b = scr(flat.px[1].tip); mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     const root = scr([(flat.px[0].contact[0] + flat.px[1].contact[0]) / 2, (flat.px[0].contact[1] + flat.px[1].contact[1]) / 2]), dir = Math.atan2(mid[1] - root[1], mid[0] - root[0]);
@@ -152,7 +165,7 @@ function hud(now, g) {
 }
 const median = a => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : null;
 function finish() {
-  over = true; say(''); let best = '';
+  over = true; say(''); let best = ''; { const sec = (performance.now() - tally.from) / 1000; pace.last = `그리기 초당 ${(drawn / sec).toFixed(0)}장, 손 인식 초당 ${(tally.asked / sec).toFixed(1)}번, 지연 ${Math.round(lagMs)}ms, 화면 ${stage.width}x${stage.height}, 손 놓침 ${tally.lost}번, 튐 ${follow.jumps - tally.jumps}번, 젓가락 사라짐 ${tally.gone}번`; }
   if (mode === 'test') { $('verdict').textContent = `10번 중 ${test.ok}번 알아봤습니다`; $('detail').textContent = `집지 않았는데 집기로 본 횟수: ${test.wrong}번${test.ms.length ? `\n안내 후 알아보기까지: ${(median(test.ms) / 1000).toFixed(1)}초(가운데 값)` : ''}`; }
   else {
     const k = rankOf(N.got), top = k === RANKS.length - 1, won = k > keep.rank, next = RANKS[k + 1]; $('verdict').textContent = top ? RANKS[k].line : RANKS[k].name; $('result').classList.toggle('top', top);
@@ -170,13 +183,13 @@ function finish() {
 // ── 화면 전환 ──
 recall();
 const doors = () => [$('go'), $('test10'), $('tocheck')];
-function reset(m) { mode = m; view.kind = keep.stick; over = false; N = { got: 0, snaps: 0, near: 0, air: 0, when: [], zoom: [], far: [1, 1], kinds: [0, 0, 0], seen: [0, 0, 0], more: 0 }; fall.clear(); $('bonus').className = ''; mix = new Mix(); startAt = 0; bornAt = 1e15; noteUntil = 0; wasOpen = 0; prevShut = false; reach.clear(); fly.state = 'away'; test = m === 'test' ? new Test(performance.now()) : null; $('n').textContent = 0; $('unit').textContent = m === 'test' ? '번 인식' : '마리'; $('clock').textContent = m === 'test' ? '0/10' : 60; $('clock').className = ''; $('result').hidden = true; $('bottom').hidden = false;  }
+function reset(m) { mode = m; drawn = 0; Object.assign(tally, { asked: 0, found: 0, small: 0, lost: 0, gone: 0, jumps: follow.jumps, was: false, from: performance.now() }); view.kind = keep.stick; over = false; N = { got: 0, snaps: 0, near: 0, air: 0, when: [], zoom: [], far: [1, 1], kinds: [0, 0, 0], seen: [0, 0, 0], more: 0 }; fall.clear(); $('bonus').className = ''; mix = new Mix(); startAt = 0; bornAt = 1e15; noteUntil = 0; wasOpen = 0; prevShut = false; reach.clear(); fly.state = 'away'; test = m === 'test' ? new Test(performance.now()) : null; $('n').textContent = 0; $('unit').textContent = m === 'test' ? '번 인식' : '마리'; $('clock').textContent = m === 'test' ? '0/10' : 60; $('clock').className = ''; $('result').hidden = true; $('bottom').hidden = false;  }
 async function start(m) {
   $('status').textContent = ''; snd.open(); doors().forEach(b => b.disabled = true);
   try {
     $('what').textContent = '카메라를 켜는 중'; $('load').hidden = false; $('bar').style.width = '15%'; await openCamera();
     $('what').textContent = '손 인식기를 받는 중'; $('bar').style.width = '20%'; await loadHands();
-    page(m === 'check' ? 'check' : 'play'); framed = performance.now(); Object.assign(tally, { asked: 0, found: 0, small: 0, last: null, from: framed }); view ||= new View(stage); view.clear(); follow.clear(); view.kind = keep.stick; queued = null; stamps.clear(); grip.reset(); drift.reset(); perch.clear(); shown = null; seen = 0; alpha = 0; busy = false; reset(m); running = true; next(); requestAnimationFrame(frame); navigator.wakeLock?.request('screen').then(l => lock = l, () => {});
+    page(m === 'check' ? 'check' : 'play'); framed = performance.now(); Object.assign(tally, { asked: 0, found: 0, small: 0, lost: 0, gone: 0, jumps: follow.jumps, was: false, last: null, from: framed }); if (way?.speed?.[way.way] > 60) { pace.lite = true; lagMs = Math.max(lagMs, way.speed[way.way] * 1.5 + 30); } if (pace.lite) await shrink(); view ||= new View(stage, pace.lite); if (pace.lite) view.most = Math.min(view.most, 720); last = drawn = pace.slow = pace.hands = 0; pace.draw = 33; view.clear(); follow.clear(); view.kind = keep.stick; queued = null; stamps.clear(); grip.reset(); drift.reset(); perch.clear(); shown = null; seen = 0; alpha = 0; busy = false; reset(m); running = true; next(); requestAnimationFrame(frame); navigator.wakeLock?.request('screen').then(l => lock = l, () => {});
   } catch (e) { stream?.getTracks().forEach(t => t.stop()); page('home'); $('status').textContent = cameraHelp(e) || '시작하지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요. (' + (e.message || e) + ')'; }
   $('load').hidden = true; doors().forEach(b => b.disabled = false);
 }

@@ -17,7 +17,7 @@ const STAY = 11000, SIZE = 29; // SIZE: 1배일 때 파리의 크기(화면 CSS 
 const rnd = (a, b) => a + Math.random() * (b - a), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 export class Fly {
   constructor() { this.level = LEVELS[0]; this.size = SIZE; this.zoom = 1; this.unit = 1; // zoom: 시작할 때를 1로 본 가깝고 먼 정도
-    this.alpha = 0; this.state = 'away'; this.until = 0; this.g = [0, 0]; this.h = 0; this.yaw = 0; this.wing = 1; this.legs = 1; this.rub = this.kick = this.walk = this.roll = 0; this.pitch = .95; this.gait = this.groom = this.dab = this.flick = 0; this.nod = [0, 0]; this.aim = [0, 0]; this.peek = 0; this.flights = 0; this.perch = null; this.darts = this.land = this.lost = false; } // perch: 앉을 만한 곳을 알려 주는 것(없으면 아무 데나 앉는다)
+    this.alpha = 0; this.state = 'away'; this.until = 0; this.g = [0, 0]; this.h = 0; this.yaw = 0; this.wing = 1; this.legs = 1; this.rub = this.kick = this.walk = this.roll = 0; this.pitch = .95; this.gait = this.groom = this.dab = this.flick = 0; this.nod = [0, 0]; this.aim = [0, 0]; this.peek = 0; this.flights = 0; this.ease = 1; this.perch = null; this.darts = this.land = this.lost = false; } // perch: 앉을 만한 곳을 알려 주는 것(없으면 아무 데나 앉는다)
   // 화면 좌표(CSS px)와 영상 화소 사이: view = {crop, k, w, h}, M = 카메라가 움직인 만큼
   toVideo(v, p) { return [v.crop[0] + p[0] * v.k, v.crop[1] + p[1] * v.k]; }
   toScreen(v, p) { return [(p[0] - v.crop[0]) / v.k, (p[1] - v.crop[1]) / v.k]; }
@@ -42,7 +42,7 @@ export class Fly {
   /** 날쌘 파리와 약 오른 파리는 토막토막 난다. 토막 끝에서 멈칫하므로 그때를 노릴 수 있다. 앉을 곳이 없으면 앉지 않고 계속 난다. */
   hop(v, M, now) {
     const L = this.level.hops ? this.level : ROAM, down = --this.hops <= 0 ? this.choose(v, L.far, M, true) : null, to = down || this.choose(v, L.far), d = Math.hypot(to[0] - this.pos[0], to[1] - this.pos[1]) / v.w; if (this.hops <= 0) this.lost = !down; this.land = !!down; this.t0 = now; this.from = unmove(M, this.toVideo(v, this.pos)); this.goal = unmove(M, this.toVideo(v, to));
-    this.span = rnd(...L.leg) * Math.max(.6, Math.min(1.5, d / L.far)); this.rest = down ? 0 : rnd(...L.pause) * (this.lost && L !== ROAM ? 1.35 : 1); this.bend = rnd(-.3, .3); this.shy = Math.random() < L.dodge;
+    this.span = rnd(...L.leg) * this.ease * Math.max(.6, Math.min(1.5, d / L.far)); this.rest = down ? 0 : rnd(...L.pause) * this.ease * (this.lost && L !== ROAM ? 1.35 : 1); this.bend = rnd(-.3, .3); this.shy = Math.random() < L.dodge;
   }
   /** 카메라가 물러나 배경이 작아진 만큼 파리도 작아지고, 다가가면 커진다. 단위는 화면 CSS px */
   scale(M) { this.zoom = Math.max(.36, Math.min(2.1, Math.hypot(M[0], M[1]) * this.unit)); if (this.state !== 'held' && this.state !== 'drop') this.size = SIZE * this.zoom; }
@@ -102,12 +102,12 @@ export class Fly {
 
 /** 집기 판정. 집은 순간이 화면에 전해지기까지 시간이 걸리므로, 조금 전까지 파리가 지나온 자리 가운데 젓가락 끝에 가장 가까웠던 때로 본다. */
 export class Reach {
-  constructor() { this.clear(); }
+  constructor() { this.extra = 0; this.clear(); } // extra: 손 인식이 느린 폰에서 더 거슬러 올라가 볼 시간(ms)
   clear() { this.list = []; this.was = null; }
   see(now, fly, mid, root) {
     const d = [root[0] - mid[0], root[1] - mid[1]], l = Math.hypot(...d) || 1, far = Math.min(l * .34, 60), p = fly.pos, live = p && (fly.state === 'sit' || fly.state === 'fly'), rel = live ? [p[0] - mid[0], p[1] - mid[1]] : null; let off = 1e9;
     if (rel) for (let i = 1; i <= 4; i++) { const k = i / 4, q = this.was ? [this.was[0] + (rel[0] - this.was[0]) * k, this.was[1] + (rel[1] - this.was[1]) * k] : rel, t = Math.max(-10, Math.min(far, (q[0] * d[0] + q[1] * d[1]) / l)); off = Math.min(off, Math.hypot(q[0] - d[0] / l * t, q[1] - d[1] / l * t)); }
-    this.was = rel; this.list.push([now, off]); const keep = fly.state === 'fly' ? 170 : 130; while (this.list[0][0] < now - keep) this.list.shift();
+    this.was = rel; this.list.push([now, off]); const keep = (fly.state === 'fly' ? 170 : 130) + this.extra; while (this.list[0][0] < now - keep) this.list.shift();
   }
   get best() { return Math.min(...this.list.map(q => q[1])); }
   /** 파리를 작게 그려도 잡기 쉬움은 그대로 두려고, 폭은 예전 크기(34)일 때와 같게 잡는다. */
