@@ -142,7 +142,7 @@ function finish() {
     $('tally').textContent = `집은 횟수 ${N.snaps}번, 아깝게 놓친 횟수 ${N.near}번${N.air ? `, 공중에서 잡은 파리 ${N.air}마리` : ''}${N.more ? `\n꽃잎과 은행잎 ${fall.got[0] + fall.got[1]}장으로 ${N.more}초 늘어남` : ''}`;
     $('ranks').replaceChildren(...RANKS.map(({ from, name }, i) => { const li = document.createElement('li'), b = document.createElement('b'); b.textContent = name; li.append(b, i ? `${from}마리부터` : `${RANKS[1].from - 1}마리까지`); if (i === k) li.setAttribute('aria-current', 'true'); return li; }));
     $('prize').hidden = !won; if (won) { $('prizeart').src = art(k); $('prizetext').textContent = `${RANKS[k].stick}을 얻었습니다. 다음 판부터 이걸 씁니다.`; keep.rank = keep.stick = k; }
-    if (N.got > keep.best) { best = keep.best ? '최고 기록을 새로 세웠습니다.' : ''; keep.best = N.got; } else best = `최고 기록 ${keep.best}마리`; shelf(); store(); if (best) $('tally').textContent = `${best}\n${$('tally').textContent}`;
+    if (N.got > keep.best) { best = keep.best ? '최고 기록을 새로 세웠습니다.' : ''; keep.best = N.got; } else if (keep.best) best = `최고 기록 ${keep.best}마리`; shelf(); store(); if (best) $('tally').textContent = `${best}\n${$('tally').textContent}`;
     snd.rank(k);
   }
   $('ranks').hidden = $('tally').hidden = mode === 'test'; if (mode === 'test') $('prize').hidden = true, $('result').classList.remove('top');
