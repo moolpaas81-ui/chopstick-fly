@@ -14,9 +14,12 @@ let view, stream, worker, loading, running = false, mode = 'play', lock;
 const say = (t, kind = '') => { if ($('say').textContent !== t) $('say').textContent = t; if ($('say').className !== kind) $('say').className = kind; };
 
 // ── 인식기와 카메라 ──
+/** 이 폰에서 GPU 방식이 안 됐으면 두 주 동안 기억해, 다음에는 바로 CPU 방식으로 시작한다. */
+const WAY = 'chopstick-fly-way', slowWay = () => { try { return Date.now() - (+localStorage.getItem(WAY) || 0) < 12096e5; } catch { return false; } };
+let way = null; function learn(info) { way = info; try { if (info.way === 'CPU' && /^GPU/.test(info.why) && !slowWay()) localStorage.setItem(WAY, Date.now()); } catch {} }
 const loadHands = () => loading ||= new Promise((ok, no) => {
-  worker = new Worker(new URL('recognizer.worker.js', import.meta.url)); worker.onerror = e => no(new Error('손 인식기를 시작하지 못했습니다 ' + (e.message || '')));
-  worker.onmessage = ({ data: d }) => { if (d.type === 'ready') ok(); else if (d.type === 'load') progress(d.part); else if (d.type === 'error') no(new Error(d.message)); else onHand(d); };
+  worker = new Worker(new URL('recognizer.worker.js' + (slowWay() ? '?way=CPU' : ''), import.meta.url)); worker.onerror = e => no(new Error('손 인식기를 시작하지 못했습니다 ' + (e.message || '')));
+  worker.onmessage = ({ data: d }) => { if (d.info) learn(d.info); if (d.type === 'ready') ok(); else if (d.type === 'info') return; else if (d.type === 'load') progress(d.part); else if (d.type === 'error') no(new Error(d.message)); else onHand(d); };
 }).catch(e => { loading = null; worker?.terminate(); throw e; });
 const progress = part => { $('bar').style.width = 20 + part * 65 + '%'; };
 async function openCamera() {
@@ -27,28 +30,43 @@ let busy = false, sent = 0, asked = 0, seen = 0, box = null, wait = 70, gapMs = 
 const small = document.createElement('canvas'), pen = small.getContext('2d', { willReadFrequently: true });
 /** 카메라 장면이 들어올 때마다 한 번만 작게 읽어, 손 인식·손끝 따라가기·배경 움직임 재기에 함께 쓴다. 손 인식기에 가장 먼저 넘긴다. */
 function onFrame() {
-  if (!running) return; next(); const w = video.videoWidth, h = video.videoHeight; if (!w || document.hidden) return; const t = performance.now();
+  if (!running) return; framed = performance.now(); next(); const w = video.videoWidth, h = video.videoHeight; if (!w || document.hidden) return; const t = performance.now();
   const W = Math.round(384 * Math.min(1, w / h) / 4) * 4, H = Math.round(384 * Math.min(1, h / w) / 4) * 4; if (small.width !== W || small.height !== H) { small.width = W; small.height = H; }
   pen.drawImage(video, 0, 0, W, H); const px = pen.getImageData(0, 0, W, H), g = gray(px.data, W, H), sm = half(g, W >> 1, H >> 1); drift.see(px.data, W, H); offer({ t, px });
   const M = drift.step(sm.g, sm.W, sm.H, w, h, box, fly.spotNow(drift.M)); view.store(video, t, w, h, M); perch.see(g, W >> 1, H >> 1, w, h, M); if (t - seen > 1500) perch.avoid(null); if (t - seen < 400) follow.frame(t, g, W >> 1, H >> 1, w, h); else follow.past.length = 0;
 }
 const gray = (d, W, H) => { const w = W >> 1, h = H >> 1, o = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * 2 * W + x * 2) * 4, j = i + W * 4; o[y * w + x] = (d[i] + d[i + 4] + d[j] + d[j + 4]) * .075 + (d[i + 1] + d[i + 5] + d[j + 1] + d[j + 5]) * .1475 + (d[i + 2] + d[i + 6] + d[j + 2] + d[j + 6]) * .0275; } return o; };
-const next = () => { if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onFrame); else setTimeout(onFrame, 33); };
+let framed = 0, poll = !video.requestVideoFrameCallback;
+const next = () => { if (poll) setTimeout(onFrame, 33); else video.requestVideoFrameCallback(onFrame); };
+/** 장면이 들어왔다는 알림이 오지 않는 브라우저에서는 시계로 읽는다. */
+const watch = now => { if (!poll && now - framed > 2000 && !document.hidden) { poll = true; if (video.paused) video.play().catch(() => {}); onFrame(); } };
 /** 인식기가 바쁘면 가장 새 장면 하나만 들고 있다가 끝나자마자 넘긴다. 손이 없을 때는 띄엄띄엄 봐서 열을 줄인다. */
 function offer(q) { const t = q.t; if (t - seen > 1500 && t - asked < 110) return; if (busy && t - sent < 3000) { queued = q; return; } busy = true; asked = sent = t; sentT = Math.max(sentT + 1, Math.round(t)); stamps.set(sentT, t); worker.postMessage({ frame: q.px, t: sentT }, [q.px.data.buffer]); }
 function onHand(d) {
   busy = false; const at = stamps.get(d.t) ?? d.t; stamps.delete(d.t); if (!running) return; if (queued) { const q = queued; queued = null; offer(q); } const now = performance.now(), w = video.videoWidth, h = video.videoHeight;
   if (now - lastHand < 400) gapMs += (now - lastHand - gapMs) * .1; lastHand = now; lagMs += (Math.min(250, now - at) - lagMs) * .1;
-  const p = d.points; if (!p || !d.world || Math.hypot((p[0].x - p[9].x) * w, (p[0].y - p[9].y) * h) < .1 * Math.max(w, h)) { box = null; return; } // 멀리 있는 다른 사람의 작은 손은 보지 않는다
-  const P = lift(p, d.world, w, h); if (!P) return; seen = now; follow.result(at, P);
+  tally.asked++; tally.ms += (d.ms - tally.ms) * .15; if (d.points) tally.found++; const p = d.points; if (!p || !d.world || Math.hypot((p[0].x - p[9].x) * w, (p[0].y - p[9].y) * h) < .1 * Math.max(w, h)) { if (p) tally.small++; else tally.last = null; box = null; return; } // 멀리 있는 다른 사람의 작은 손은 보지 않는다
+  const P = lift(p, d.world, w, h); if (!P) return; tally.last = p; seen = now; follow.result(at, P);
   const xs = p.map(q => q.x), ys = p.map(q => q.y); perch.avoid(p); box = [Math.min(...xs) - .06, Math.min(...ys) - .06, Math.max(...xs) + .06, 1.1];
 }
+
+// ── 손 인식 점검 ── 결과는 이 화면에만 보여 주고 어디에도 보내지 않는다.
+const tally = { asked: 0, found: 0, small: 0, ms: 0, last: null, from: 0, drawn: 0 };
+function check(now) {
+  if (tally.drawn > now - 200) return; tally.drawn = now; const c = $('probe'), g = c.getContext('2d'); if (small.width) { c.width = small.width; c.height = small.height; g.drawImage(small, 0, 0); if (tally.last && now - seen < 500) { g.fillStyle = '#ffc828'; for (const q of tally.last) { g.beginPath(); g.arc(q.x * c.width, q.y * c.height, 5, 0, 7); g.fill(); } } }
+  const sec = Math.max(1, (now - tally.from) / 1000), ok = now - seen < 700, cam = stream?.getVideoTracks()[0], trial = Object.entries(way?.test || {}).map(([k, n]) => `${k} ${n}/3`).join(', ') || '안 함';
+  $('found').textContent = ok ? '손을 찾았습니다' : now - framed > 1500 ? '카메라 장면이 들어오지 않습니다' : '손을 찾는 중입니다'; $('found').className = ok ? 'ok' : '';
+  const rows = { '방식': `${way?.way || '?'} (${way?.why || ''})`, '시작 시험': trial, '손 찾음': `${tally.found}/${tally.asked}번${tally.small ? `, 너무 작음 ${tally.small}번` : ''}`, '걸린 시간': `${Math.round(tally.ms)}ms, 초당 ${(tally.asked / sec).toFixed(1)}번`, '카메라': `${video.videoWidth}x${video.videoHeight} ${cam?.label || ''}`, '그래픽 칩': way?.chip || '알 수 없음', '브라우저': (navigator.userAgentData?.brands || []).filter(b => !/Not/.test(b.brand)).map(b => `${b.brand} ${b.version}`).join(', ') || navigator.userAgent.slice(-60), '오류': way?.error || '없음' };
+  $('facts').replaceChildren(...Object.entries(rows).flatMap(([k, v]) => [Object.assign(document.createElement('dt'), { textContent: k }), Object.assign(document.createElement('dd'), { textContent: v })]));
+  $('swap').textContent = `${way?.way === 'GPU' ? 'CPU' : 'GPU'} 방식으로 바꾸기`;
+}
+$('swap').onclick = () => { Object.assign(tally, { asked: 0, found: 0, small: 0, from: performance.now() }); try { localStorage.removeItem(WAY); } catch {} worker.postMessage({ type: 'way', way: way?.way === 'GPU' ? 'CPU' : 'GPU' }); };
 
 // ── 한 장면 그리기 ──
 let shown = null, last = 0, alpha = 0, pull = [0, 0], prevShut = false, wasOpen = 0, tipsFor = null;
 const vw = s => { const crop = view.crop(s); return { crop, k: crop[2] / stage.clientWidth, w: stage.clientWidth, h: stage.clientHeight }; };
 function frame(now) {
-  if (!running) return; requestAnimationFrame(frame); if (document.hidden) return;
+  if (!running) return; requestAnimationFrame(frame); if (document.hidden) return; watch(now); if (mode === 'check') return check(now);
   // 방금 인식이 끝난 장면 근처를 보여 준다. 다음 결과를 기다리지 않고, 그사이 장면은 손끝을 따라가 맞춘다.
   wait += (Math.min(110, Math.max(20, lagMs - 8)) - wait) * .05; const s = view.pick(now - (now - seen < 1500 ? wait : 0)); if (!s) return; if (s === shown && now - last < 31) return; const dt = Math.min(.06, (now - last) / 1000 || .03); last = now; shown = s;
   view.resize(); const v = vw(s), g = grip.solve(track, s.t); alpha += ((g ? 1 : 0) - alpha) * Math.min(1, dt * 14); let flat = null, mid = null;
@@ -93,7 +111,7 @@ function shelf() {
   if (!$('sticks').children.length) $('sticks').replaceChildren(...[...RANKS.keys()].reverse().map(i => { const make = (tag, text) => Object.assign(document.createElement(tag), { textContent: text }), b = document.createElement('button'), m = Object.assign(document.createElement('img'), { src: art(i), alt: '', width: 1000, height: 186 }); b.id = 'stick' + i; b.setAttribute('role', 'radio'); b.append(m, make('b', RANKS[i].name), make('em', ''), make('span', i ? `${RANKS[i].from}마리부터 ${RANKS[i].stick}` : `처음부터 ${RANKS[i].stick}`)); b.onclick = () => { if (i > keep.rank) return; keep.stick = i; shelf(); store(); }; return b; }));
   RANKS.forEach((_, i) => { const b = $('stick' + i), mine = i <= keep.rank; b.setAttribute('aria-checked', i === keep.stick); b.setAttribute('aria-disabled', !mine); b.children[2].textContent = i === keep.stick ? '쓰는 중' : mine ? '바꾸기' : ''; });
 }
-const page = id => { for (const k of ['home', 'rack', 'play']) $(k).hidden = k !== id; scrollTo(0, 0); };
+const page = id => { for (const k of ['home', 'rack', 'play', 'check']) $(k).hidden = k !== id; scrollTo(0, 0); };
 
 // ── 집기 판정 ──
 let mix = new Mix(), kind = 0, N, bornAt = 0, startAt = 0, endAt = 0, over = false, test = null;
@@ -128,7 +146,7 @@ class Test {
 let noteUntil = 0; const note = (t, ms) => { say(t); noteUntil = performance.now() + ms; };
 function hud(now, g) {
   const handy = now - seen < 500; if (over) return; if (mode === 'test') { test.step(now, handy); return; }
-  if (!startAt) { if (handy) { startAt = now; fly.rebase(drift.M); endAt = now + 60000; fall.begin(now); note('파리에 젓가락 끝을 대고 집으세요.', 2200); bornAt = now + 500; } else { bornAt = now + 1e5; say('엄지와 검지가 보이게 손을 비춰 주세요'); return; } }
+  if (!startAt) { if (handy) { startAt = now; fly.rebase(drift.M); endAt = now + 60000; fall.begin(now); note('파리에 젓가락 끝을 대고 집으세요.', 2200); bornAt = now + 500; } else { bornAt = now + 1e5; say(now - tally.from > 12000 ? '손을 찾지 못하고 있습니다. 밝은 곳에서 손을 크게 비춰 주세요. 계속 안 되면 내 젓가락 화면의 손 인식 점검을 열어 주세요.' : '엄지와 검지가 보이게 손을 비춰 주세요'); return; } }
   const left = Math.max(0, Math.ceil((endAt - now) / 1000)); if ($('clock').textContent !== String(left)) { $('clock').textContent = left; $('clock').className = left <= 10 ? 'last' : ''; } if (!left) return finish();
   if (now > noteUntil) say(handy ? fly.lost && fly.state === 'fly' && now - fly.born > 3000 && now - fly.born < 6500 ? '앉을 곳이 없습니다. 물건을 비춰 보세요.' : fly.zoom < .5 && fly.state === 'sit' ? '멀어서 작게 보입니다. 다가가면 잡기 쉽습니다.' : '' : now - seen > 1200 ? '손이 보이지 않습니다. 손을 화면 안에 비춰 주세요.' : '');
 }
@@ -151,15 +169,15 @@ function finish() {
 
 // ── 화면 전환 ──
 recall();
-const doors = () => [$('go'), $('test10')];
+const doors = () => [$('go'), $('test10'), $('tocheck')];
 function reset(m) { mode = m; view.kind = keep.stick; over = false; N = { got: 0, snaps: 0, near: 0, air: 0, when: [], zoom: [], far: [1, 1], kinds: [0, 0, 0], seen: [0, 0, 0], more: 0 }; fall.clear(); $('bonus').className = ''; mix = new Mix(); startAt = 0; bornAt = 1e15; noteUntil = 0; wasOpen = 0; prevShut = false; reach.clear(); fly.state = 'away'; test = m === 'test' ? new Test(performance.now()) : null; $('n').textContent = 0; $('unit').textContent = m === 'test' ? '번 인식' : '마리'; $('clock').textContent = m === 'test' ? '0/10' : 60; $('clock').className = ''; $('result').hidden = true; $('bottom').hidden = false;  }
 async function start(m) {
   $('status').textContent = ''; snd.open(); doors().forEach(b => b.disabled = true);
   try {
     $('what').textContent = '카메라를 켜는 중'; $('load').hidden = false; $('bar').style.width = '15%'; await openCamera();
     $('what').textContent = '손 인식기를 받는 중'; $('bar').style.width = '20%'; await loadHands();
-    page('play'); view ||= new View(stage); view.clear(); follow.clear(); view.kind = keep.stick; queued = null; stamps.clear(); grip.reset(); drift.reset(); perch.clear(); shown = null; seen = 0; alpha = 0; busy = false; reset(m); running = true; next(); requestAnimationFrame(frame); navigator.wakeLock?.request('screen').then(l => lock = l, () => {});
-  } catch (e) { stream?.getTracks().forEach(t => t.stop()); $('status').textContent = cameraHelp(e) || '시작하지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요. (' + (e.message || e) + ')'; }
+    page(m === 'check' ? 'check' : 'play'); framed = performance.now(); Object.assign(tally, { asked: 0, found: 0, small: 0, last: null, from: framed }); view ||= new View(stage); view.clear(); follow.clear(); view.kind = keep.stick; queued = null; stamps.clear(); grip.reset(); drift.reset(); perch.clear(); shown = null; seen = 0; alpha = 0; busy = false; reset(m); running = true; next(); requestAnimationFrame(frame); navigator.wakeLock?.request('screen').then(l => lock = l, () => {});
+  } catch (e) { stream?.getTracks().forEach(t => t.stop()); page('home'); $('status').textContent = cameraHelp(e) || '시작하지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요. (' + (e.message || e) + ')'; }
   $('load').hidden = true; doors().forEach(b => b.disabled = false);
 }
 function home() { running = false; stream?.getTracks().forEach(t => t.stop()); lock?.release?.(); snd.fly(); page('home'); }
@@ -169,7 +187,7 @@ function enter(m) {
   $('outside').onclick = () => openOutside(); $('anyway').onclick = () => { $('way').hidden = true; o.seen = true; start(m); };
 }
 $('copy').onclick = async () => { $('copy').textContent = await copyAddress() ? '복사했습니다' : '주소창의 주소를 복사해 주세요'; }; $('wayback').onclick = () => { $('way').hidden = true; };
-$('go').onclick = () => enter('play'); $('mysticks').onclick = $('mine').onclick = () => page('rack'); $('cover').onclick = () => page('home'); $('test10').onclick = () => enter('test'); $('stop').onclick = $('back').onclick = home; $('again').onclick = () => reset(mode);
+$('go').onclick = () => enter('play'); $('mysticks').onclick = $('mine').onclick = () => page('rack'); $('cover').onclick = () => page('home'); $('test10').onclick = () => enter('test'); $('tocheck').onclick = () => enter('check'); $('checkend').onclick = home; $('stop').onclick = $('back').onclick = home; $('again').onclick = () => reset(mode);
 $('mute').onclick = () => { snd.mute(!snd.on); $('mute').textContent = snd.on ? '소리 끄기' : '소리 켜기'; $('mute').setAttribute('aria-pressed', !snd.on); };
 // 다른 앱에 다녀온 동안에는 시간이 흐르지 않는다
 let left_ = 0;

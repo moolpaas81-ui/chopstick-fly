@@ -31,8 +31,16 @@
   <p>60초 동안 많이 잡을수록 좋은 젓가락을 얻습니다. 떨어지는 꽃잎이나 은행잎을 집으면 시간이 늘어납니다.</p>
   <p id="best"></p>
   <div id="sticks" role="radiogroup" aria-label="쓸 젓가락"></div>
-  <p id="drill"><button id="test10">집기 연습 열 번</button></p>
+  <p id="drill"><button id="test10">집기 연습 열 번</button> <button id="tocheck">손 인식 점검</button></p>
   <p class="fine">카메라 영상은 폰 안에서만 쓰고, 저장하거나 밖으로 보내지 않습니다. 얻은 젓가락과 최고 기록은 이 폰의 브라우저에만 남습니다. <a href="credits.html">출처와 이용 조건</a></p>
+</main>
+<main id="check" hidden>
+  <header><h2>손 인식 점검</h2><button id="checkend">홈으로</button></header>
+  <p>손바닥을 펴서 화면 가운데에 비춰 주세요. 노란 점이 손을 따라다니면 정상입니다.</p>
+  <canvas id="probe" width="288" height="384" aria-label="카메라 화면"></canvas>
+  <p id="found" role="status"></p><dl id="facts"></dl>
+  <p><button id="swap"></button></p>
+  <p class="fine">이 내용은 어디에도 보내지 않습니다. 잘 안 되면 이 화면을 캡처해 만든 사람에게 보여 주세요.</p>
 </main>
 <section id="play" hidden>
   <video id="cam" playsinline muted></video><canvas id="stage" aria-label="카메라 화면 위의 젓가락과 파리"></canvas>

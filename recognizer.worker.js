@@ -2,8 +2,8 @@
 // MediaPipe는 성능과 사용 통계를 구글에 보낸다. 이 게임은 그것을 보내지 않는다.
 const get = self.fetch.bind(self);
 self.fetch = (what, how) => new URL(what?.url ?? what, self.location.href).host === 'odml.pa.googleapis.com' ? Promise.resolve(new Response('')) : get(what, how);
-importScripts('lib/vision_bundle.js');
-let rec, delegate, got = 0;
+importScripts('lib/vision_bundle.js', 'sample.js');
+let got = 0;
 const TOTAL = 9627425; // 받을 양(바이트)
 /** 미리 압축해 둔 파일을 받아 푼다. 받은 만큼 알려 준다. */
 async function grab(url) {
@@ -12,28 +12,42 @@ async function grab(url) {
   const blob = new Blob(parts), head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
   return head[0] === 0x1f && head[1] === 0x8b ? new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : blob.arrayBuffer(); // 서버가 이미 풀어서 준 경우도 있다
 }
-async function init() {
-  const base = new URL('lib/', self.location.href).href;
-  const [wasm, task] = await Promise.all([grab(base + 'vision_wasm_internal.wasm.gz'), grab(base + 'hand_landmarker.task.gz')]), model = new Uint8Array(task);
-  const files = { wasmLoaderPath: base + 'vision_wasm_internal.js', wasmBinaryPath: URL.createObjectURL(new Blob([wasm], { type: 'application/wasm' })) };
-  for (delegate of ['GPU', 'CPU']) {
-    try {
-      rec = await Vision.HandLandmarker.createFromOptions(files, {
-        baseOptions: { modelAssetBuffer: model.slice(), delegate }, canvas: new OffscreenCanvas(1, 1), runningMode: 'VIDEO', numHands: 1,
-      });
-      // 첫 실행이 느리므로 빈 화면으로 한 번 돌려 둔다.
-      const c = new OffscreenCanvas(320, 240); c.getContext('2d').fillRect(0, 0, 320, 240);
-      rec.detectForVideo(c, 1);
-      return;
-    } catch (e) { if (delegate === 'CPU') throw e; }
-  }
+// ── 두 가지 방식 ── GPU가 빠르지만, 어떤 폰은 오류도 없이 손을 못 찾거나 엉뚱한 곳을 짚는다.
+// 그래서 시작할 때 그린 손으로 시험하고, 하는 동안에도 GPU가 놓친 장면을 CPU로 다시 봐서, 더 잘 되는 쪽으로 스스로 바꾼다.
+const recs = {}, info = { way: '', test: {}, hits: { GPU: 0, CPU: 0 }, why: '', error: '', chip: '' };
+let files, model, clock = 1, missed = 0, better = 0, checks = 0, forced = false;
+async function make(way) {
+  return recs[way] ||= await Vision.HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer: model.slice(), delegate: way }, canvas: new OffscreenCanvas(1, 1), runningMode: 'VIDEO', numHands: 1 });
 }
-const ready = init().then(() => postMessage({ type: 'ready', delegate }), e => postMessage({ type: 'error', message: String(e?.message || e) }));
-onmessage = async ({ data }) => {
-  await ready;
-  const t0 = performance.now();
-  try {
-    const o = rec.detectForVideo(data.frame, data.t);
-    postMessage({ type: 'result', t: data.t, ms: performance.now() - t0, points: o.landmarks[0] || null, world: o.worldLandmarks[0] || null });
-  } catch (e) { postMessage({ type: 'result', t: data.t, ms: performance.now() - t0, points: null, world: null, failed: String(e) }); }
-};
+const look = (way, frame) => { const o = recs[way].detectForVideo(frame, clock += 34), p = o.landmarks[0], world = o.worldLandmarks[0]; return p && world && p.every(q => Number.isFinite(q.x + q.y + q.z)) ? { p, world } : null; };
+/** 그린 손을 세 자리에 놓고 관절을 제자리에서 찾는지 본다. 맞힌 자리 수를 돌려준다. */
+function trial(way) {
+  const W = 288, H = 384, g = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true }); let ok = 0;
+  for (const [x, y, s] of [[.5, .5, .5], [.5, .5, .45], [.5, .45, .4]]) { const real = drawHand(g, x * W, y * H, s * W), px = g.getImageData(0, 0, W, H); let q; for (let i = 0; i < 4; i++) q = look(way, px); if (q && q.p.reduce((e, a, i) => e + Math.hypot(a.x * W - real[i][0], a.y * H - real[i][1]), 0) / 21 < .08 * s * W) ok++; }
+  return info.test[way] = ok;
+}
+const note = e => info.error = String(e?.message || e).slice(0, 160);
+function use(way, why) { info.way = way; info.why = why; missed = better = 0; }
+function drop(way) { const r = recs[way]; delete recs[way]; try { r?.close(); } catch {} }
+async function init() {
+  try { const gl = new OffscreenCanvas(1, 1).getContext('webgl2'), x = gl.getExtension('WEBGL_debug_renderer_info'); info.chip = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
+  const base = new URL('lib/', self.location.href).href, [wasm, task] = await Promise.all([grab(base + 'vision_wasm_internal.wasm.gz'), grab(base + 'hand_landmarker.task.gz')]); model = new Uint8Array(task);
+  files = { wasmLoaderPath: base + 'vision_wasm_internal.js', wasmBinaryPath: URL.createObjectURL(new Blob([wasm], { type: 'application/wasm' })) };
+  if (new URL(self.location.href).searchParams.get('way') !== 'CPU') { try { await make('GPU'); if (trial('GPU') >= 2) return use('GPU', '시작 시험 통과'); } catch (e) { note(e); } drop('GPU'); }
+  await make('CPU'); trial('CPU'); use('CPU', 'GPU' in info.test || info.error ? 'GPU 방식이 시작 시험에서 손을 못 찾음' : '지난번에 CPU 방식이 나았음');
+}
+/** GPU가 손을 못 찾은 장면을 가끔 CPU로도 본다. CPU만 거듭 찾으면 갈아탄다. GPU가 충분히 잘 찾아 왔으면 하지 않는다. */
+async function second(frame) {
+  if (forced || info.way !== 'GPU' || info.hits.GPU > 60 || checks > 60 || ++missed < 8 || (missed % 3 && !better)) return null; checks++;
+  try { await make('CPU'); const q = look('CPU', frame); better = q ? better + 1 : 0; if (better >= 3) { drop('GPU'); use('CPU', 'GPU 방식이 놓친 손을 CPU 방식이 찾음'); } return q; } catch (e) { checks = 1e9; note(e); return null; }
+}
+const ready = init().then(() => postMessage({ type: 'ready', info }), e => postMessage({ type: 'error', message: String(e?.message || e) }));
+let line = ready; // 한 번에 하나씩 차례로 본다
+onmessage = ({ data }) => { line = line.then(() => work(data)); };
+async function work(d) {
+  if (d.type === 'way') { try { await make(d.way); if (!(d.way in info.test)) trial(d.way); forced = true; use(d.way, '직접 고름'); } catch (e) { note(e); } return postMessage({ type: 'info', info }); }
+  const t0 = performance.now(), was = info.way; let q = null;
+  try { q = look(info.way, d.frame); } catch (e) { note(e); }
+  if (q) { info.hits[info.way]++; missed = Math.max(0, missed - 1); } else q = await second(d.frame);
+  postMessage({ type: 'result', t: d.t, ms: performance.now() - t0, points: q?.p || null, world: q?.world || null, info: was !== info.way || d.t % 8 === 0 ? info : null });
+}
